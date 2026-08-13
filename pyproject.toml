@@ -1,0 +1,15 @@
+[project]
+name = "weblog"
+version = "0.1.0"
+description = "Weblog API project with FastAPI"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "pydantic[email]",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

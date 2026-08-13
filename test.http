@@ -1,0 +1,12 @@
+
+POST  http://127.0.0.1:8000/posts
+Content-Type: application/json
+
+{
+    "title": "just a t",
+    "content": "just a c",
+    "author_id": "5600ccee-cf71-4954-ab67-eaf243bf3cc7"
+    
+}
+
+
