@@ -3,10 +3,23 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
+from pymongo import ReturnDocument
 
+from auth import (
+    create_access_token,
+    hash_password,
+    verify_password,
+)
 from database import authors_collections, posts_collections
-from dependencies import get_author_or_404, get_paginations
-from schemas.author import AuthorCreate, AuthorOut, AuthorUpdate
+from dependencies import get_author_or_404, get_current_author, get_paginations
+from schemas.author import (
+    AuthorCreate,
+    AuthorPrivateOut,
+    AuthorPublicOut,
+    AuthorUpdate,
+)
+from schemas.token import Token
 
 router = APIRouter(
     prefix="/authors",
@@ -14,18 +27,38 @@ router = APIRouter(
     responses={404: {"description": "author not found"}, 400: {"description": "(author) bad request"}}
 )
 
-@router.post("/", response_model=AuthorOut, status_code=status.HTTP_201_CREATED)
+
+@router.post("/token", response_model=Token)
+async def login_for_access_token(
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()]
+):
+    author = await authors_collections.find_one({"email": form_data.username.lower()})
+    if not author or not verify_password(form_data.password, author["password"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+    access_token = create_access_token(data={"sub": author["id"]})
+    return {"access_token": access_token, "token_type": "bearer"}
+
+    
+
+@router.post("/", response_model=AuthorPrivateOut, status_code=status.HTTP_201_CREATED)
 async def create_author(author: AuthorCreate):
     author_found = await authors_collections.find_one({"email": author.email})
     if author_found:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+    
     author_data = author.model_dump()
+    author_data["email"] = author_data["email"].lower()
+    author_data["password"] = hash_password(author_data["password"].get_secret_value())
     author_data["id"] = str(uuid.uuid4())
     await authors_collections.insert_one(author_data)
     author_data.pop("_id", None)
     return author_data
 
-@router.get("/", response_model=list[AuthorOut])
+@router.get("/", response_model=list[AuthorPublicOut])
 async def get_authors(skip_limit: Annotated[dict, Depends(get_paginations)]):
     skip = skip_limit["skip"]
     limit = skip_limit["limit"]
@@ -92,7 +125,7 @@ async def get_authors_with_post_and_comment_counts(
 
 
 
-@router.get("/{author_id}", response_model=AuthorOut)
+@router.get("/{author_id}", response_model=AuthorPublicOut)
 async def get_a_author(
     author_id: str,
     author_found: Annotated[dict, Depends(get_author_or_404)]
@@ -101,21 +134,37 @@ async def get_a_author(
 
 
 
-@router.patch("/{author_id}", response_model=AuthorOut)
+@router.patch("/{author_id}", response_model=AuthorPrivateOut)
 async def update_author(
     author_id: str,
     author: AuthorUpdate,
-    stored_author_data: Annotated[dict, Depends(get_author_or_404)]
+    current_author: Annotated[dict, Depends(get_current_author)]
+    
 ):
+    if current_author["id"] != author_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, 
+            detail="Access denied"
+            )
+    
+    stored_author_data = current_author
     author_data_update = author.model_dump(exclude_unset=True)
     author_data_update["updated_at"] = datetime.now(UTC)
-    await authors_collections.update_one(
+    if "password" in author_data_update:
+        author_data_update["password"] = hash_password(author_data_update["password"].get_secret_value())
+    if "email" in author_data_update:
+        author_data_update["email"] = author_data_update["email"].lower()
+        if author_data_update["email"] != stored_author_data["email"]:
+            email_exists = await authors_collections.find_one({"email": author_data_update["email"]})
+            if email_exists:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already taken")
+            
+    updated_author_data = await authors_collections.find_one_and_update(
         {"id": author_id},
-        {"$set": author_data_update}
+        {"$set": author_data_update},
+        return_document=ReturnDocument.AFTER
     )
-    updated_author_data = await authors_collections.find_one({"id": author_id})
-    if updated_author_data is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="author not found")
+    
     updated_author_data.pop("_id", None)
     return updated_author_data
 
@@ -123,8 +172,14 @@ async def update_author(
 @router.delete("/{author_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_author(
     author_id: str,
-    author_data: Annotated[dict, Depends(get_author_or_404)]
+    author_data: Annotated[dict, Depends(get_current_author)]
 ):
+    if author_data["id"] != author_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
     author_has_posts = await posts_collections.find_one({"author_id": author_id})
 
     if author_has_posts:

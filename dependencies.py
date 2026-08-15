@@ -1,5 +1,8 @@
-from fastapi import HTTPException, status
+from typing import Annotated
 
+from fastapi import Depends, HTTPException, status
+
+from auth import oauth2_scheme, verify_access_token
 from database import authors_collections, comments_collections, posts_collections
 
 
@@ -16,6 +19,17 @@ async def get_author_or_404(author_id: str) -> dict:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="author not found")
     author_found.pop("_id", None)
     return author_found
+
+async def get_current_author(token: Annotated[str, Depends(oauth2_scheme)]) -> dict:
+    author_id = verify_access_token(token)
+    if not author_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="couldn't validate token",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+    author = await get_author_or_404(author_id)
+    return author
 
 async def get_comment_or_404(comment_id: str) -> dict:
     comment_found = await comments_collections.find_one({"id": comment_id})

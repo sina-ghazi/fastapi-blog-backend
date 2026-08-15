@@ -10,7 +10,7 @@ class PostBase(BaseModel):
     tags: set[str] = set()
 
 class PostCreate(PostBase):
-    author_id: str
+    pass
 
 class PostUpdate(PostBase):
     title: str | None = None
