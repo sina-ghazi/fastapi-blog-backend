@@ -4,8 +4,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from database import comments_collections, posts_collections
 from dependencies import (
+    CommentsCollection,
+    PostsCollection,
     get_comment_or_404,
     get_current_author,
     get_paginations,
@@ -23,6 +24,7 @@ async def create_comment(
     post_id: str,
     stored_post: Annotated[dict, Depends(get_post_or_404)],
     author: Annotated[dict, Depends(get_current_author)],
+    comments_collections: CommentsCollection,
     comment: CommentCreate
 ):
     
@@ -42,6 +44,7 @@ async def create_comment(
 async def get_comments(
     post_id: str,
     stored_post: Annotated[dict, Depends(get_post_or_404)],
+    comments_collections: CommentsCollection,
     skip_limit: Annotated[dict, Depends(get_paginations)]
 ):
     skip = skip_limit["skip"]
@@ -54,10 +57,12 @@ async def get_comments(
 @router.delete("/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_a_comment(
     comment_id: str,
+    posts_collections: PostsCollection,
+    comments_collections: CommentsCollection,
     stored_comment: Annotated[dict, Depends(get_comment_or_404)],
     author: Annotated[dict, Depends(get_current_author)]
 ):
-    post = await get_post_or_404(stored_comment["post_id"])
+    post = await get_post_or_404(stored_comment["post_id"], posts_collections)
 
     if (author["id"] != stored_comment["author_id"]) and (author["id"] != post["author_id"]):
         raise HTTPException(

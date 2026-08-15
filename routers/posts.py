@@ -5,8 +5,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from pymongo import ReturnDocument
 
-from database import comments_collections, posts_collections
-from dependencies import get_current_author, get_paginations, get_post_or_404
+from dependencies import (
+    CommentsCollection,
+    PostsCollection,
+    get_current_author,
+    get_paginations,
+    get_post_or_404,
+)
 from schemas.post import PostCreate, PostOut, PostUpdate
 
 router = APIRouter(
@@ -18,22 +23,35 @@ router = APIRouter(
 @router.post("/", response_model=PostOut, status_code=status.HTTP_201_CREATED)
 async def create_new_post(
     post: PostCreate,
-    author: Annotated[dict, Depends(get_current_author)]
+    author: Annotated[dict, Depends(get_current_author)],
+    posts_collections: PostsCollection
 ):
     post_dict = post.model_dump()
     post_dict["id"] = str(uuid.uuid4())
     post_dict["created_at"] = datetime.now(UTC)
-    post_dict["tags"] = list(post_dict["tags"])
+    tag_list = []
+    if post_dict.get("tags"):
+        tag_list = [t.strip() for t in post_dict["tags"] if t.strip()]
+        
+    post_dict["tags"] = tag_list
     post_dict["author_id"] = author["id"]
     await posts_collections.insert_one(post_dict)
     post_dict.pop("_id", None)
     return post_dict
 
 @router.get("/", response_model=list[PostOut])
-async def get_posts(skip_limit : Annotated[dict, Depends(get_paginations)], tag: str | None = None, author_id: str | None = None):
+async def get_posts(
+    skip_limit : Annotated[dict, Depends(get_paginations)],
+    posts_collections: PostsCollection,
+    tag: str | None = None, 
+    author_id: str | None = None
+    ):
     query: dict = {}
+    
     if tag:
-        query["tags"] = tag
+        tag_list = [t.strip() for t in tag.split(",") if t.strip()]
+        if tag_list:
+            query["tags"] = {"$all": tag_list}
     if author_id:
         query["author_id"] = author_id
     skip: int = skip_limit["skip"]
@@ -55,14 +73,21 @@ async def update_post(
     post_id: str,
     post: PostUpdate,
     stored_post: Annotated[dict, Depends(get_post_or_404)],
-    author: Annotated[dict, Depends(get_current_author)]
+    author: Annotated[dict, Depends(get_current_author)],
+    posts_collections: PostsCollection
 ):
     if stored_post["author_id"] != author["id"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
         )
+        
     post_update_data = post.model_dump(exclude_unset=True)
+    if "tags" in post_update_data:
+        tags = post_update_data["tags"]
+        tag_list = [t.strip() for t in tags if t.strip()] if tags else []
+        post_update_data["tags"] = tag_list
+
     post_update_data["updated_at"] = datetime.now(UTC)
     updated_post = await posts_collections.find_one_and_update(
         {"id": post_id},
@@ -71,7 +96,7 @@ async def update_post(
     )
     
     if updated_post is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="post not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="post not found")
     updated_post.pop("_id", None)
     return updated_post
 
@@ -79,7 +104,9 @@ async def update_post(
 async def delete_post(
     post_id: str,
     target_post: Annotated[dict, Depends(get_post_or_404)],
-    author: Annotated[dict, Depends(get_current_author)]
+    author: Annotated[dict, Depends(get_current_author)],
+    comments_collections: CommentsCollection,
+    posts_collections: PostsCollection
 ):
     if target_post["author_id"] != author["id"]:
         raise HTTPException(

@@ -11,8 +11,13 @@ from auth import (
     hash_password,
     verify_password,
 )
-from database import authors_collections, posts_collections
-from dependencies import get_author_or_404, get_current_author, get_paginations
+from dependencies import (
+    AuthorsCollection,
+    PostsCollection,
+    get_author_or_404,
+    get_current_author,
+    get_paginations,
+)
 from schemas.author import (
     AuthorCreate,
     AuthorPrivateOut,
@@ -30,7 +35,8 @@ router = APIRouter(
 
 @router.post("/token", response_model=Token)
 async def login_for_access_token(
-    form_data: Annotated[OAuth2PasswordRequestForm, Depends()]
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    authors_collections: AuthorsCollection
 ):
     author = await authors_collections.find_one({"email": form_data.username.lower()})
     if not author or not verify_password(form_data.password, author["password"]):
@@ -45,7 +51,10 @@ async def login_for_access_token(
     
 
 @router.post("/", response_model=AuthorPrivateOut, status_code=status.HTTP_201_CREATED)
-async def create_author(author: AuthorCreate):
+async def create_author(
+    author: AuthorCreate,
+    authors_collections: AuthorsCollection
+):
     author_found = await authors_collections.find_one({"email": author.email})
     if author_found:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
@@ -59,7 +68,10 @@ async def create_author(author: AuthorCreate):
     return author_data
 
 @router.get("/", response_model=list[AuthorPublicOut])
-async def get_authors(skip_limit: Annotated[dict, Depends(get_paginations)]):
+async def get_authors(
+    skip_limit: Annotated[dict, Depends(get_paginations)],
+    authors_collections: AuthorsCollection
+):
     skip = skip_limit["skip"]
     limit = skip_limit["limit"]
     authors_list = await authors_collections.find({}).skip(skip).limit(limit).to_list(length=limit)
@@ -70,7 +82,8 @@ async def get_authors(skip_limit: Annotated[dict, Depends(get_paginations)]):
 
 @router.get("/stats")
 async def get_authors_with_post_and_comment_counts(
-        skip_limit: Annotated[dict, Depends(get_paginations)]
+        skip_limit: Annotated[dict, Depends(get_paginations)],
+        authors_collections: AuthorsCollection
 ):
     skip = skip_limit["skip"]
     limit = skip_limit["limit"]
@@ -138,7 +151,8 @@ async def get_a_author(
 async def update_author(
     author_id: str,
     author: AuthorUpdate,
-    current_author: Annotated[dict, Depends(get_current_author)]
+    current_author: Annotated[dict, Depends(get_current_author)],
+    authors_collections: AuthorsCollection
     
 ):
     if current_author["id"] != author_id:
@@ -147,14 +161,13 @@ async def update_author(
             detail="Access denied"
             )
     
-    stored_author_data = current_author
     author_data_update = author.model_dump(exclude_unset=True)
     author_data_update["updated_at"] = datetime.now(UTC)
     if "password" in author_data_update:
         author_data_update["password"] = hash_password(author_data_update["password"].get_secret_value())
     if "email" in author_data_update:
         author_data_update["email"] = author_data_update["email"].lower()
-        if author_data_update["email"] != stored_author_data["email"]:
+        if author_data_update["email"] != current_author["email"]:
             email_exists = await authors_collections.find_one({"email": author_data_update["email"]})
             if email_exists:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already taken")
@@ -164,7 +177,11 @@ async def update_author(
         {"$set": author_data_update},
         return_document=ReturnDocument.AFTER
     )
-    
+    if not updated_author_data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="author not found"
+        )
     updated_author_data.pop("_id", None)
     return updated_author_data
 
@@ -172,7 +189,9 @@ async def update_author(
 @router.delete("/{author_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_author(
     author_id: str,
-    author_data: Annotated[dict, Depends(get_current_author)]
+    author_data: Annotated[dict, Depends(get_current_author)],
+    posts_collections: PostsCollection,
+    authors_collections: AuthorsCollection
 ):
     if author_data["id"] != author_id:
         raise HTTPException(

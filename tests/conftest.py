@@ -1,0 +1,45 @@
+import os
+
+os.environ["DB_NAME"] = "weblog_test_db"
+
+import httpx
+import pytest
+
+from database import authors_collections, comments_collections, posts_collections
+from main import app
+
+
+@pytest.fixture(autouse=True, scope="function")
+async def clear_db():
+    await authors_collections.delete_many({})
+    await comments_collections.delete_many({})
+    await posts_collections.delete_many({})
+    yield
+    await authors_collections.delete_many({})
+    await comments_collections.delete_many({})
+    await posts_collections.delete_many({})
+
+@pytest.fixture()
+async def client():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
+
+@pytest.fixture()
+async def authenticated_client(client):
+    author_response = await client.post(
+        "/authors/",
+        json={
+            "name": "sina",
+            "email": "sina@example.com",
+            "password": "sina123"
+        }
+    )
+
+    token_response = await client.post(
+        "/authors/token",
+        data={"username": "sina@example.com", "password": "sina123"}
+    )
+    access_token = token_response.json()["access_token"]
+    client.headers["Authorization"] = f"Bearer {access_token}"
+    yield client

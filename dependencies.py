@@ -1,26 +1,43 @@
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
+from motor.motor_asyncio import AsyncIOMotorCollection
 
 from auth import oauth2_scheme, verify_access_token
-from database import authors_collections, comments_collections, posts_collections
+from database import (
+    get_authors_collection,
+    get_comments_collection,
+    get_posts_collection,
+)
 
+AuthorsCollection = Annotated[AsyncIOMotorCollection, Depends(get_authors_collection)]
+CommentsCollection = Annotated[AsyncIOMotorCollection, Depends(get_comments_collection)]
+PostsCollection = Annotated[AsyncIOMotorCollection, Depends(get_posts_collection)]
 
-async def get_post_or_404(post_id: str) -> dict:
+async def get_post_or_404(
+        post_id: str,
+        posts_collections: PostsCollection
+) -> dict:
     post_found = await posts_collections.find_one({"id": post_id})
     if not post_found:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="post not found")
     post_found.pop("_id", None)
     return post_found
 
-async def get_author_or_404(author_id: str) -> dict:
+async def get_author_or_404(
+        author_id: str,
+        authors_collections: AuthorsCollection
+) -> dict:
     author_found = await authors_collections.find_one({"id": author_id})
     if not author_found:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="author not found")
     author_found.pop("_id", None)
     return author_found
 
-async def get_current_author(token: Annotated[str, Depends(oauth2_scheme)]) -> dict:
+async def get_current_author(
+        token: Annotated[str, Depends(oauth2_scheme)],
+        authors_collections: AuthorsCollection
+) -> dict:
     author_id = verify_access_token(token)
     if not author_id:
         raise HTTPException(
@@ -28,10 +45,13 @@ async def get_current_author(token: Annotated[str, Depends(oauth2_scheme)]) -> d
             detail="couldn't validate token",
             headers={"WWW-Authenticate": "Bearer"}
         )
-    author = await get_author_or_404(author_id)
+    author = await get_author_or_404(author_id, authors_collections)
     return author
 
-async def get_comment_or_404(comment_id: str) -> dict:
+async def get_comment_or_404(
+        comment_id: str,
+        comments_collections: CommentsCollection
+) -> dict:
     comment_found = await comments_collections.find_one({"id": comment_id})
     if not comment_found:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="comment not found")
