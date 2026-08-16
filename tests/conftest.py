@@ -35,6 +35,7 @@ async def authenticated_client(client):
             "password": "sina123"
         }
     )
+    author_data = author_response.json()
 
     token_response = await client.post(
         "/authors/token",
@@ -42,4 +43,4 @@ async def authenticated_client(client):
     )
     access_token = token_response.json()["access_token"]
     client.headers["Authorization"] = f"Bearer {access_token}"
-    yield client
+    yield client, author_data

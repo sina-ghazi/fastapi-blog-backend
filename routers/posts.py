@@ -56,7 +56,7 @@ async def get_posts(
         query["author_id"] = author_id
     skip: int = skip_limit["skip"]
     limit: int = skip_limit["limit"]
-    found_posts = await posts_collections.find(query).skip(skip).limit(limit).to_list(length=limit)
+    found_posts = await posts_collections.find(query).sort("created_at", -1).skip(skip).limit(limit).to_list(length=limit)
     for post in found_posts:
         post.pop("_id", None)
     return found_posts
