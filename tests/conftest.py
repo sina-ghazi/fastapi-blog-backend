@@ -22,7 +22,7 @@ async def clear_db():
     yield
     async for author in authors_collections.find({"image_filename": {"$ne": None}}):
         filepath = PROFILE_PICS_DIR / author["image_filename"]
-        if filepath.exits():
+        if filepath.exists():
             filepath.unlink()
 
     await authors_collections.delete_many({})
