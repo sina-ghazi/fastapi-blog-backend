@@ -1,7 +1,9 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, SecretStr, field_validator
+from pydantic import BaseModel, EmailStr, SecretStr, computed_field, field_validator
+
+from image_utils import PROFILE_PICS_DIR
 
 
 class AuthorBase(BaseModel):
@@ -13,15 +15,22 @@ class AuthorBase(BaseModel):
 class AuthorCreate(AuthorBase):
     password: SecretStr
 
-class AuthorPrivateOut(AuthorBase):
-    id: str
-    updated_at: datetime | None = None
 
 class AuthorPublicOut(BaseModel):
     name: str
     id: str
     bio: str | None = None
     updated_at: datetime | None = None
+    image_filename: str | None = None
+
+    @computed_field
+    def image_path(self) -> str:
+        if self.image_filename:
+            return (PROFILE_PICS_DIR / self.image_filename).as_posix()
+        return (PROFILE_PICS_DIR / "default.jpg").as_posix()
+class AuthorPrivateOut(AuthorPublicOut):
+    email: EmailStr
+    
 
 class AuthorUpdate(AuthorBase):
     name: str | None = None

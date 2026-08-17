@@ -2,8 +2,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
+from PIL import UnidentifiedImageError
 from pymongo import ReturnDocument
 
 from auth import (
@@ -11,6 +13,7 @@ from auth import (
     hash_password,
     verify_password,
 )
+from config import settings
 from dependencies import (
     AuthorsCollection,
     PostsCollection,
@@ -18,6 +21,7 @@ from dependencies import (
     get_current_author,
     get_paginations,
 )
+from image_utils import delete_profile_image, process_profile_image
 from schemas.author import (
     AuthorCreate,
     AuthorPrivateOut,
@@ -32,7 +36,13 @@ router = APIRouter(
     responses={404: {"description": "author not found"}, 400: {"description": "(author) bad request"}}
 )
 
-
+@router.get("/set")
+async def update_authors_without_image_field(authors_collections: AuthorsCollection):
+    result = await authors_collections.update_many(
+        {"image_filename": {"$exists": False}},
+        {"$set": {"image_filename": None}}
+    )
+    return f"{result.modified_count} updated"
 @router.post("/token", response_model=Token)
 async def login_for_access_token(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
@@ -185,6 +195,50 @@ async def update_author(
     updated_author_data.pop("_id", None)
     return updated_author_data
 
+@router.patch("/{author_id}/avatar", response_model=AuthorPrivateOut)
+async def upload_profile_pic(
+    author_id: str,
+    file: UploadFile,
+    current_author: Annotated[dict, Depends(get_current_author)],
+    authors_collection: AuthorsCollection
+):
+    if author_id != current_author["id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+
+    contents = await file.read()
+
+    if len(contents) > settings.max_upload_size_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"File too large, maximum size: {settings.max_upload_size_bytes // (1024*1024)} MB"
+        )
+
+    try:
+        new_filename = await run_in_threadpool(process_profile_image, contents)
+    except UnidentifiedImageError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image file"
+        ) from err
+
+    old_filename = current_author.get("image_filename")
+
+    if old_filename:
+        await run_in_threadpool(delete_profile_image, old_filename)
+
+    author_to_return = await authors_collection.find_one_and_update(
+    {"id": author_id},
+    {"$set": {"image_filename": new_filename, "updated_at": datetime.now(UTC)}},
+    return_document=ReturnDocument.AFTER
+    )
+
+    author_to_return.pop("_id", None)
+
+    return author_to_return
+
 
 @router.delete("/{author_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_author(
@@ -203,4 +257,33 @@ async def delete_author(
 
     if author_has_posts:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="cannot delete an author with existing posts")
+
+    old_filename = author_data.get("image_filename")
     await authors_collections.delete_one({"id": author_id})
+
+    if old_filename:
+        await run_in_threadpool(delete_profile_image, old_filename)
+
+@router.delete("/{author_id}/avatar", response_model=AuthorPrivateOut)
+async def delete_profile_pic(
+    author_id: str,
+    current_author: Annotated[dict, Depends(get_current_author)],
+    authors_collections: AuthorsCollection
+):
+    if author_id != current_author["id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    old_filename = current_author.get("image_filename")
+    author_to_return = await authors_collections.find_one_and_update(
+        {"id": author_id},
+        {"$set": {"image_filename": None}},
+        return_document=ReturnDocument.AFTER
+    )
+
+    if old_filename:
+        await run_in_threadpool(delete_profile_image, old_filename)
+
+    author_to_return.pop("_id", None)
+    return author_to_return

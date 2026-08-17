@@ -320,3 +320,90 @@ async def test_delete_author_without_auth(client):
         f"/authors/{author_id}"
     )
     assert delete_author_response.status_code == 401
+
+async def test_upload_profile_pic(authenticated_client, create_image_bytes):
+    client, author_data = authenticated_client
+
+    author_id = author_data["id"]
+
+    response = await client.patch(
+        f"/authors/{author_id}/avatar",
+        files={"file": ("test.jpg", create_image_bytes, "image/jpeg")}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["image_filename"] is not None
+    assert response.json()["image_filename"].endswith(".jpg")
+
+async def test_upload_profile_without_auth(client, create_image_bytes):
+
+    response = await client.patch(
+        "/authors/test/avatar",
+        files={"file": ("test.jpg", create_image_bytes, "image/jpeg")}
+    )
+
+    assert response.status_code == 401
+
+
+async def test_upload_profile_invalid_file(authenticated_client):
+    client, author_data = authenticated_client
+    author_id = author_data["id"]
+
+    response = await client.patch(
+        f"/authors/{author_id}/avatar",
+        files={"file": ("test.jpg", b"just test bytes", "image/jpeg")}
+    )
+    
+    assert response.status_code == 400
+
+
+async def test_delete_profile_pic(authenticated_client, create_image_bytes):
+    client, author_data = authenticated_client
+    author_id = author_data["id"]
+
+    await client.patch(
+        f"/authors/{author_id}/avatar",
+        files={"file": ("test.jpg", create_image_bytes, "image/jpeg")}
+    )
+    
+
+    delete_response = await client.delete(
+        f"/authors/{author_id}/avatar"
+    )
+
+    assert delete_response.status_code == 200
+    assert delete_response.json()["image_filename"] == None
+
+async def test_delete_profile_without_def(client, create_image_bytes):
+
+    response = await client.delete(
+        "authors/test/avatar"
+    )
+    assert response.status_code == 401
+
+async def test_delete_profile_forbidden(authenticated_client, create_image_bytes):
+    client, author_data = authenticated_client
+    author_a_id = author_data["id"]
+
+    await client.patch(
+        f"/authors/{author_a_id}/avatar",
+        files={"file": ("test.jpg", create_image_bytes, "image/jpeg")}
+    )
+
+    author_b_response = await client.post(
+        "/authors/",
+        json={"name": "test", "email": "email@test.com", "password": "12345"}
+    )
+    b_email = author_b_response.json()["email"]
+    login_b_response = await client.post(
+        "/authors/token",
+        data={"username": b_email, "password": "12345"}
+    )
+    token_b = login_b_response.json()["access_token"]
+
+    delete_response = await client.delete(
+        f"/authors/{author_a_id}/avatar",
+        headers={"Authorization": f"Bearer {token_b}"}
+    )
+
+    assert delete_response.status_code == 403

@@ -1,11 +1,16 @@
 import os
+from io import BytesIO
+
+from PIL import Image
 
 os.environ["DB_NAME"] = "weblog_test_db"
+
 
 import httpx
 import pytest
 
 from database import authors_collections, comments_collections, posts_collections
+from image_utils import PROFILE_PICS_DIR
 from main import app
 
 
@@ -15,6 +20,11 @@ async def clear_db():
     await comments_collections.delete_many({})
     await posts_collections.delete_many({})
     yield
+    async for author in authors_collections.find({"image_filename": {"$ne": None}}):
+        filepath = PROFILE_PICS_DIR / author["image_filename"]
+        if filepath.exits():
+            filepath.unlink()
+
     await authors_collections.delete_many({})
     await comments_collections.delete_many({})
     await posts_collections.delete_many({})
@@ -44,3 +54,11 @@ async def authenticated_client(client):
     access_token = token_response.json()["access_token"]
     client.headers["Authorization"] = f"Bearer {access_token}"
     yield client, author_data
+
+@pytest.fixture()
+async def create_image_bytes() -> bytes:
+    img = Image.new("RGB", (100,100), color="red")
+
+    buffer = BytesIO()
+    img.save(buffer, format="JPEG")
+    return buffer.getvalue()

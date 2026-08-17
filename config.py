@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     mongo_url: str = "mongodb://localhost:27017"
     db_name: str
+    max_upload_size_bytes: int = 5 * 1024 * 1024
     
 settings = Settings() # type: ignore[call-arg]
 
