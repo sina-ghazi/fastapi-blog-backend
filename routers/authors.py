@@ -36,13 +36,7 @@ router = APIRouter(
     responses={404: {"description": "author not found"}, 400: {"description": "(author) bad request"}}
 )
 
-@router.get("/set")
-async def update_authors_without_image_field(authors_collections: AuthorsCollection):
-    result = await authors_collections.update_many(
-        {"image_filename": {"$exists": False}},
-        {"$set": {"image_filename": None}}
-    )
-    return f"{result.modified_count} updated"
+
 @router.post("/token", response_model=Token)
 async def login_for_access_token(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],

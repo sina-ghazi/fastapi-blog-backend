@@ -374,10 +374,10 @@ async def test_delete_profile_pic(authenticated_client, create_image_bytes):
     assert delete_response.status_code == 200
     assert delete_response.json()["image_filename"] == None
 
-async def test_delete_profile_without_def(client, create_image_bytes):
+async def test_delete_profile_without_auth(client, create_image_bytes):
 
     response = await client.delete(
-        "authors/test/avatar"
+        "/authors/test/avatar"
     )
     assert response.status_code == 401
 
@@ -407,3 +407,18 @@ async def test_delete_profile_forbidden(authenticated_client, create_image_bytes
     )
 
     assert delete_response.status_code == 403
+
+async def test_large_file_upload(authenticated_client):
+    client, author_data = authenticated_client
+    author_id = author_data["id"]
+    SIX_MB: int = 6 * 1024 * 1024
+    LARGE_FILE = b"a" * SIX_MB
+
+
+    response = await client.patch(
+        f"/authors/{author_id}/avatar",
+        files={"file": ("test.jpg", LARGE_FILE, "image/jpeg")}
+    )
+
+    assert response.status_code == 400
+    assert "File too large" in response.json()["detail"]
