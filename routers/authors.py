@@ -2,7 +2,14 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    UploadFile,
+    status,
+)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
 from PIL import UnidentifiedImageError
@@ -21,14 +28,16 @@ from dependencies import (
     get_current_author,
     get_paginations,
 )
-from image_utils import delete_profile_image, process_profile_image
 from schemas.author import (
     AuthorCreate,
     AuthorPrivateOut,
     AuthorPublicOut,
     AuthorUpdate,
+    ChangePassword,
 )
 from schemas.token import Token
+from utils.image_utils import delete_profile_image, process_profile_image
+from utils.notif import send_password_change_notif
 
 router = APIRouter(
     prefix="/authors",
@@ -233,6 +242,47 @@ async def upload_profile_pic(
 
     return author_to_return
 
+
+@router.patch("/{author_id}/changepassword", response_model=AuthorPrivateOut)
+async def change_password(
+    author_id: str,
+    author_data: Annotated[dict, Depends(get_current_author)],
+    authors_collections: AuthorsCollection,
+    change_password_data: ChangePassword,
+    background_tasks: BackgroundTasks
+):
+    if author_id != author_data["id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    current_plain_password = change_password_data.current_password
+    current_hashed_password = author_data["password"]
+    if not verify_password(current_plain_password, current_hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Wrong password"
+        )
+
+    if current_plain_password == change_password_data.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password cannot be the same as current password"
+        )
+    
+    new_hashed_password = hash_password(change_password_data.new_password) 
+    background_tasks.add_task(
+        send_password_change_notif,
+        author_data["email"],
+        author_data["name"]
+    )
+    author_to_return = await authors_collections.find_one_and_update(
+        {"id": author_data["id"]},
+        {"$set": {"password": new_hashed_password}},
+        return_document=ReturnDocument.AFTER
+    )
+    author_to_return.pop("_id", None)
+    return author_to_return
 
 @router.delete("/{author_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_author(

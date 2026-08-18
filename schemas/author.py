@@ -3,7 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, SecretStr, computed_field, field_validator
 
-from image_utils import PROFILE_PICS_DIR
+from utils.image_utils import PROFILE_PICS_DIR
 
 
 class AuthorBase(BaseModel):
@@ -43,3 +43,8 @@ class AuthorUpdate(AuthorBase):
         if v is None:
             raise ValueError("this field cannot be null")
         return v
+
+
+class ChangePassword(BaseModel):
+    current_password: str
+    new_password: str

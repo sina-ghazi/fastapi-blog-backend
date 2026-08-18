@@ -10,8 +10,8 @@ import httpx
 import pytest
 
 from database import authors_collections, comments_collections, posts_collections
-from image_utils import PROFILE_PICS_DIR
 from main import app
+from utils.image_utils import PROFILE_PICS_DIR
 
 
 @pytest.fixture(autouse=True, scope="function")

@@ -5,7 +5,7 @@ description = "Weblog API project with FastAPI"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi",
+    "fastapi[standard]",
     "uvicorn",
     "pydantic[email]",
     "pwdlib[argon2]>=0.3.1",

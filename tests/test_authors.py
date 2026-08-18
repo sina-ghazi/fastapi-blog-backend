@@ -422,3 +422,70 @@ async def test_large_file_upload(authenticated_client):
 
     assert response.status_code == 400
     assert "File too large" in response.json()["detail"]
+
+
+async def test_change_password_success(authenticated_client):
+    old_password = "sina123"
+    new_password = "12345"
+    client, author_data = authenticated_client
+    author_email = author_data["email"]
+    author_id = author_data["id"]
+
+    change_password_response = await client.patch(
+        f"authors/{author_id}/changepassword",
+        json={
+            "current_password": old_password,
+            "new_password": new_password
+        }
+    )
+
+    assert change_password_response.status_code == 200
+
+    login_again_response = await client.post(
+        "/authors/token",
+        data={"username": author_email, "password": new_password}
+    )
+
+    assert login_again_response.status_code == 200
+
+async def test_change_password_wrong_password(authenticated_client):
+    client, author_data = authenticated_client
+    author_id = author_data["id"]
+    response = await client.patch(
+        f"/authors/{author_id}/changepassword",
+        json={
+            "current_password": "wrongPassword",
+            "new_password": "newPassword"
+        }
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Wrong password"
+
+async def test_change_password_without_auth(client):
+    response = await client.patch(
+        "/authors/id/changepassword",
+        json={
+            "current_password": "oldpassword",
+            "new_password": "newPassword"
+        }
+    )
+    assert response.status_code == 401
+
+
+async def test_change_password_forbidden(authenticated_client):
+    client, _ = authenticated_client
+    author_response = await client.post(
+        "/authors/",
+        json={"name": "newAuthor", "email": "email@example.com", "password": "123"}
+    )
+    second_author_id = author_response.json()["id"]
+
+    change_password_response = await client.patch(
+        f"/authors/{second_author_id}/changepassword",
+        json={
+            "current_password": "123",
+            "new_password": "12345"
+        }
+    )
+
+    assert change_password_response.status_code == 403
