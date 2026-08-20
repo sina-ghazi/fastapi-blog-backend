@@ -10,6 +10,8 @@ services:
       - MONGO_URL=mongodb://mongodb:27017
     env_file:
       - .env
+    volumes:
+      - ./media:/app/media
     depends_on:
       - mongodb
 

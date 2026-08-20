@@ -163,10 +163,10 @@ async def test_get_authors_stats(client):
     stats_by_id = {author["id"]: author for author in stats}
 
     assert stats_response.status_code == 200
-    assert stats_by_id[author_a_id]["total_posts"] == 2
-    assert stats_by_id[author_a_id]["total_comments"] == 3
-    assert stats_by_id[author_b_id]["total_posts"] == 1
-    assert stats_by_id[author_b_id]["total_comments"] == 1
+    assert stats_by_id[author_a_id]["posts_count"] == 2
+    assert stats_by_id[author_a_id]["comments_count"] == 3
+    assert stats_by_id[author_b_id]["posts_count"] == 1
+    assert stats_by_id[author_b_id]["comments_count"] == 1
 
     ids_in_order = [author["id"] for author in stats]
     assert ids_in_order.index(author_a_id) < ids_in_order.index(author_b_id)
@@ -181,8 +181,8 @@ async def test_get_authors_stats_no_posts(client):
     stats = stats_response.json()
     author_stats = stats[0]
 
-    assert author_stats["total_posts"] == 0
-    assert author_stats["total_comments"] == 0
+    assert author_stats["posts_count"] == 0
+    assert author_stats["comments_count"] == 0
 
 async def test_get_authors_stats_pagination(client):
     for i in range(3):
@@ -216,7 +216,7 @@ async def test_update_author_success(authenticated_client):
     assert author_update_response.status_code == 200
     assert author_update_response.json()["name"] == "changed"
 
-@pytest.mark.parametrize("field", ["name", "email", "password"])
+@pytest.mark.parametrize("field", ["name", "email"])
 async def test_update_string_field_null(authenticated_client, field):
     client, author_data = authenticated_client
     author_id = author_data["id"]

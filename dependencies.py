@@ -4,11 +4,14 @@ from fastapi import Depends, HTTPException, status
 from motor.motor_asyncio import AsyncIOMotorCollection
 
 from auth import oauth2_scheme, verify_access_token
+from crud.authors import get_author_by_id
+from crud.posts import get_post
 from database import (
     get_authors_collection,
     get_comments_collection,
     get_posts_collection,
 )
+from exceptions import PostNotFoundError
 
 AuthorsCollection = Annotated[AsyncIOMotorCollection, Depends(get_authors_collection)]
 CommentsCollection = Annotated[AsyncIOMotorCollection, Depends(get_comments_collection)]
@@ -18,20 +21,23 @@ async def get_post_or_404(
         post_id: str,
         posts_collections: PostsCollection
 ) -> dict:
-    post_found = await posts_collections.find_one({"id": post_id})
-    if not post_found:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="post not found")
-    post_found.pop("_id", None)
+    try:
+        post_found = await get_post(posts_collections, post_id)
+    except PostNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
     return post_found
 
 async def get_author_or_404(
         author_id: str,
         authors_collections: AuthorsCollection
 ) -> dict:
-    author_found = await authors_collections.find_one({"id": author_id})
+    author_found = await get_author_by_id(authors_collections, author_id)
     if not author_found:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="author not found")
-    author_found.pop("_id", None)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Author not found"
+        )
+    
     return author_found
 
 async def get_current_author(

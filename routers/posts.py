@@ -1,10 +1,12 @@
-import uuid
-from datetime import UTC, datetime
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pymongo import ReturnDocument
 
+from crud.comments import delete_many_comments
+from crud.posts import create_post, get_posts_list
+from crud.posts import delete_post as delete_post_crud
+from crud.posts import update_post as update_post_crud
 from dependencies import (
     CommentsCollection,
     PostsCollection,
@@ -12,6 +14,7 @@ from dependencies import (
     get_paginations,
     get_post_or_404,
 )
+from exceptions import PostNotFoundError
 from schemas.post import PostCreate, PostOut, PostUpdate
 
 router = APIRouter(
@@ -26,18 +29,8 @@ async def create_new_post(
     author: Annotated[dict, Depends(get_current_author)],
     posts_collections: PostsCollection
 ):
-    post_dict = post.model_dump()
-    post_dict["id"] = str(uuid.uuid4())
-    post_dict["created_at"] = datetime.now(UTC)
-    tag_list = []
-    if post_dict.get("tags"):
-        tag_list = [t.strip() for t in post_dict["tags"] if t.strip()]
-        
-    post_dict["tags"] = tag_list
-    post_dict["author_id"] = author["id"]
-    await posts_collections.insert_one(post_dict)
-    post_dict.pop("_id", None)
-    return post_dict
+    post_data = await create_post(posts_collections, post, author["id"])
+    return post_data
 
 @router.get("/", response_model=list[PostOut])
 async def get_posts(
@@ -46,19 +39,9 @@ async def get_posts(
     tag: str | None = None, 
     author_id: str | None = None
     ):
-    query: dict = {}
-    
-    if tag:
-        tag_list = [t.strip() for t in tag.split(",") if t.strip()]
-        if tag_list:
-            query["tags"] = {"$all": tag_list}
-    if author_id:
-        query["author_id"] = author_id
-    skip: int = skip_limit["skip"]
-    limit: int = skip_limit["limit"]
-    found_posts = await posts_collections.find(query).sort("created_at", -1).skip(skip).limit(limit).to_list(length=limit)
-    for post in found_posts:
-        post.pop("_id", None)
+    skip = skip_limit["skip"]
+    limit = skip_limit["limit"]
+    found_posts = await get_posts_list(posts_collections, skip=skip, limit=limit, author_id= author_id, tag=tag)
     return found_posts
 
 @router.get("/{post_id}", response_model=PostOut)
@@ -81,23 +64,12 @@ async def update_post(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
         )
-        
-    post_update_data = post.model_dump(exclude_unset=True)
-    if "tags" in post_update_data:
-        tags = post_update_data["tags"]
-        tag_list = [t.strip() for t in tags if t.strip()] if tags else []
-        post_update_data["tags"] = tag_list
 
-    post_update_data["updated_at"] = datetime.now(UTC)
-    updated_post = await posts_collections.find_one_and_update(
-        {"id": post_id},
-        {"$set": post_update_data},
-        return_document=ReturnDocument.AFTER
-    )
+    try:
+        updated_post = await update_post_crud(posts_collections, post, post_id)
+    except PostNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
     
-    if updated_post is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="post not found")
-    updated_post.pop("_id", None)
     return updated_post
 
 @router.delete("/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -113,6 +85,9 @@ async def delete_post(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
         )
-    await comments_collections.delete_many({"post_id": target_post["id"]})
+    await delete_many_comments(comments_collections, target_post["id"])
     
-    await posts_collections.delete_one({"id": post_id})
+    try:
+        await delete_post_crud(posts_collections, post_id)
+    except PostNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)

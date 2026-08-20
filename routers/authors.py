@@ -1,5 +1,4 @@
-import uuid
-from datetime import UTC, datetime
+
 from typing import Annotated
 
 from fastapi import (
@@ -13,7 +12,6 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
 from PIL import UnidentifiedImageError
-from pymongo import ReturnDocument
 
 from auth import (
     create_access_token,
@@ -21,12 +19,27 @@ from auth import (
     verify_password,
 )
 from config import settings
+from crud.authors import (
+    author_find_one_update,
+    get_author_by_email,
+    get_authors_list,
+    get_authors_stats_list,
+)
+from crud.authors import create_author as create_author_crud
+from crud.authors import delete_author as delete_author_crud
+from crud.authors import update_author as update_author_crud
 from dependencies import (
     AuthorsCollection,
     PostsCollection,
     get_author_or_404,
     get_current_author,
     get_paginations,
+)
+from exceptions import (
+    AuthorHasPostsError,
+    AuthorNotFoundError,
+    EmailAlreadyExistsError,
+    SameEmailError,
 )
 from schemas.author import (
     AuthorCreate,
@@ -51,7 +64,8 @@ async def login_for_access_token(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     authors_collections: AuthorsCollection
 ):
-    author = await authors_collections.find_one({"email": form_data.username.lower()})
+    
+    author = await get_author_by_email(authors_collections, form_data.username)
     if not author or not verify_password(form_data.password, author["password"]):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -61,23 +75,17 @@ async def login_for_access_token(
     access_token = create_access_token(data={"sub": author["id"]})
     return {"access_token": access_token, "token_type": "bearer"}
 
-    
+
 
 @router.post("/", response_model=AuthorPrivateOut, status_code=status.HTTP_201_CREATED)
 async def create_author(
     author: AuthorCreate,
     authors_collections: AuthorsCollection
 ):
-    author_found = await authors_collections.find_one({"email": author.email})
+    author_found = await get_author_by_email(authors_collections, author.email)
     if author_found:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
-    
-    author_data = author.model_dump()
-    author_data["email"] = author_data["email"].lower()
-    author_data["password"] = hash_password(author_data["password"].get_secret_value())
-    author_data["id"] = str(uuid.uuid4())
-    await authors_collections.insert_one(author_data)
-    author_data.pop("_id", None)
+    author_data = await create_author_crud(authors_collections, author)
     return author_data
 
 @router.get("/", response_model=list[AuthorPublicOut])
@@ -87,9 +95,8 @@ async def get_authors(
 ):
     skip = skip_limit["skip"]
     limit = skip_limit["limit"]
-    authors_list = await authors_collections.find({}).skip(skip).limit(limit).to_list(length=limit)
-    for author in authors_list:
-        author.pop("_id", None)
+    authors_list = await get_authors_list(authors_collections, skip, limit)
+
     return authors_list
 
 
@@ -100,53 +107,7 @@ async def get_authors_with_post_and_comment_counts(
 ):
     skip = skip_limit["skip"]
     limit = skip_limit["limit"]
-    pipeline = [
-        {
-            "$lookup": {
-                "from": "posts", 
-                "localField": "id",
-                "foreignField": "author_id",
-                "as": "author_posts"
-            }
-        },
-        {
-            "$lookup": {
-                "from": "comments",
-                "localField": "author_posts.id",
-                "foreignField": "post_id",
-                "as": "author_comments"
-            }
-        },
-        {
-            "$addFields": {
-                "total_posts": {"$size": "$author_posts"},
-                "total_comments": {"$size": "$author_comments"}
-            }
-        },
-        {
-            "$project": {
-                "author_posts": 0,
-                "author_comments": 0,
-                "_id": 0
-            }
-        },
-        {
-            "$sort": {
-                "total_posts": -1,
-                "total_comments": -1
-            }
-        },
-        {
-            "$skip": skip
-        },
-        {
-            "$limit": limit
-        }
-    ]
-    
-    
-    cursor = authors_collections.aggregate(pipeline)
-    result = await cursor.to_list(length=limit)
+    result = await get_authors_stats_list(authors_collections, skip, limit)
     return result
 
 
@@ -172,30 +133,16 @@ async def update_author(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, 
             detail="Access denied"
-            )
-    
-    author_data_update = author.model_dump(exclude_unset=True)
-    author_data_update["updated_at"] = datetime.now(UTC)
-    if "password" in author_data_update:
-        author_data_update["password"] = hash_password(author_data_update["password"].get_secret_value())
-    if "email" in author_data_update:
-        author_data_update["email"] = author_data_update["email"].lower()
-        if author_data_update["email"] != current_author["email"]:
-            email_exists = await authors_collections.find_one({"email": author_data_update["email"]})
-            if email_exists:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already taken")
-            
-    updated_author_data = await authors_collections.find_one_and_update(
-        {"id": author_id},
-        {"$set": author_data_update},
-        return_document=ReturnDocument.AFTER
-    )
-    if not updated_author_data:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="author not found"
         )
-    updated_author_data.pop("_id", None)
+    try:
+        updated_author_data = await update_author_crud(
+            authors_collections=authors_collections, author_update=author, current_author=current_author)
+    except (SameEmailError, EmailAlreadyExistsError) as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail= e.message)
+
+    except AuthorNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
+    
     return updated_author_data
 
 @router.patch("/{author_id}/avatar", response_model=AuthorPrivateOut)
@@ -232,13 +179,12 @@ async def upload_profile_pic(
     if old_filename:
         await run_in_threadpool(delete_profile_image, old_filename)
 
-    author_to_return = await authors_collection.find_one_and_update(
-    {"id": author_id},
-    {"$set": {"image_filename": new_filename, "updated_at": datetime.now(UTC)}},
-    return_document=ReturnDocument.AFTER
-    )
-
-    author_to_return.pop("_id", None)
+    to_update = {"image_filename": new_filename}
+    try:
+        author_to_return = await author_find_one_update(authors_collection, to_update, author_id)
+    except AuthorNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
+    
 
     return author_to_return
 
@@ -256,7 +202,7 @@ async def change_password(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
         )
-    current_plain_password = change_password_data.current_password
+    current_plain_password = change_password_data.current_password.get_secret_value()
     current_hashed_password = author_data["password"]
     if not verify_password(current_plain_password, current_hashed_password):
         raise HTTPException(
@@ -264,24 +210,23 @@ async def change_password(
             detail="Wrong password"
         )
 
-    if current_plain_password == change_password_data.new_password:
+    if current_plain_password == change_password_data.new_password.get_secret_value():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="New password cannot be the same as current password"
         )
     
-    new_hashed_password = hash_password(change_password_data.new_password) 
+    new_hashed_password = hash_password(change_password_data.new_password.get_secret_value()) 
     background_tasks.add_task(
         send_password_change_notif,
         author_data["email"],
         author_data["name"]
     )
-    author_to_return = await authors_collections.find_one_and_update(
-        {"id": author_data["id"]},
-        {"$set": {"password": new_hashed_password}},
-        return_document=ReturnDocument.AFTER
-    )
-    author_to_return.pop("_id", None)
+    to_update = {"password": new_hashed_password}
+    try:
+        author_to_return = await author_find_one_update(authors_collections, to_update, author_id)
+    except AuthorNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
     return author_to_return
 
 @router.delete("/{author_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -297,14 +242,14 @@ async def delete_author(
             detail="Access denied"
         )
     
-    author_has_posts = await posts_collections.find_one({"author_id": author_id})
-
-    if author_has_posts:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="cannot delete an author with existing posts")
 
     old_filename = author_data.get("image_filename")
-    await authors_collections.delete_one({"id": author_id})
-
+    try:
+        await delete_author_crud(authors_collections=authors_collections, posts_collections=posts_collections,author_id=author_id)
+    except AuthorHasPostsError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+    except AuthorNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
     if old_filename:
         await run_in_threadpool(delete_profile_image, old_filename)
 
@@ -320,14 +265,13 @@ async def delete_profile_pic(
             detail="Access denied"
         )
     old_filename = current_author.get("image_filename")
-    author_to_return = await authors_collections.find_one_and_update(
-        {"id": author_id},
-        {"$set": {"image_filename": None}},
-        return_document=ReturnDocument.AFTER
-    )
+    to_update = {"image_filename": None}
+    try:
+        author_to_return = await author_find_one_update(authors_collections, to_update, author_id)
+    except AuthorNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
 
     if old_filename:
         await run_in_threadpool(delete_profile_image, old_filename)
 
-    author_to_return.pop("_id", None)
     return author_to_return

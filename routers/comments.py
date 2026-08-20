@@ -1,9 +1,11 @@
-import uuid
-from datetime import UTC, datetime
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from crud.comments import create_comment as create_comment_crud
+from crud.comments import delete_comment, get_comments_list
+from crud.posts import get_post
 from dependencies import (
     CommentsCollection,
     PostsCollection,
@@ -12,6 +14,7 @@ from dependencies import (
     get_paginations,
     get_post_or_404,
 )
+from exceptions import CommentNotFoundError, PostNotFoundError
 from schemas.comment import CommentCreate, CommentOut
 
 router = APIRouter(
@@ -28,16 +31,7 @@ async def create_comment(
     comment: CommentCreate
 ):
     
-    comment_data = comment.model_dump()
-    comment_data["author_name"] = author["name"]
-    comment_data["author_id"] = author["id"]
-    comment_data["created_at"] = datetime.now(UTC)
-    comment_data["post_id"] = post_id
-    comment_data["id"] = str(uuid.uuid4())
-    
-    await comments_collections.insert_one(comment_data)
-    
-    comment_data.pop("_id", None)
+    comment_data = await create_comment_crud(comments_collections, comment, author, post_id)
     return comment_data
 
 @router.get("/posts/{post_id}/comments", response_model=list[CommentOut])
@@ -49,9 +43,7 @@ async def get_comments(
 ):
     skip = skip_limit["skip"]
     limit = skip_limit["limit"]
-    comments = await comments_collections.find({"post_id": post_id}).skip(skip).limit(limit).to_list(length=limit)
-    for comment in comments:
-        comment.pop("_id", None)
+    comments = await get_comments_list(comments_collections, skip, limit, post_id)
     return comments
 
 @router.delete("/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -62,12 +54,17 @@ async def delete_a_comment(
     stored_comment: Annotated[dict, Depends(get_comment_or_404)],
     author: Annotated[dict, Depends(get_current_author)]
 ):
-    post = await get_post_or_404(stored_comment["post_id"], posts_collections)
+    try:
+        post = await get_post(posts_collections, stored_comment["post_id"])
+    except PostNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
 
     if (author["id"] != stored_comment["author_id"]) and (author["id"] != post["author_id"]):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
         )
-    await comments_collections.delete_one({"id": comment_id})
-    
+    try:
+        await delete_comment(comments_collections, comment_id)
+    except CommentNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)

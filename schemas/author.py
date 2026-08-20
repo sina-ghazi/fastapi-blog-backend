@@ -35,9 +35,9 @@ class AuthorPrivateOut(AuthorPublicOut):
 class AuthorUpdate(AuthorBase):
     name: str | None = None
     email: EmailStr | None = None
-    password: SecretStr | None = None
+    
 
-    @field_validator("name", "email", "password")
+    @field_validator("name", "email")
     @classmethod
     def must_not_be_null(cls, v):
         if v is None:
@@ -46,5 +46,7 @@ class AuthorUpdate(AuthorBase):
 
 
 class ChangePassword(BaseModel):
-    current_password: str
-    new_password: str
+    current_password: SecretStr
+    new_password: SecretStr
+
+    
