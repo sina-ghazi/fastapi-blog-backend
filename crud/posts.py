@@ -82,7 +82,7 @@ async def update_post(posts_collections: AsyncIOMotorCollection, post: PostUpdat
 
     return result
 
-async def delete_post(post_collections: AsyncIOMotorCollection, post_id):
+async def delete_post(post_collections: AsyncIOMotorCollection, post_id) -> None:
     result = await post_collections.find_one_and_delete({"id": post_id})
     if not result:
         raise PostNotFoundError()

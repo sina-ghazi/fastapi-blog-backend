@@ -22,11 +22,13 @@ from config import settings
 from crud.authors import (
     author_find_one_update,
     get_author_by_email,
+    get_author_by_id,
     get_authors_list,
     get_authors_stats_list,
 )
 from crud.authors import create_author as create_author_crud
 from crud.authors import delete_author as delete_author_crud
+from crud.authors import delete_profile_pic as delete_pic_crud
 from crud.authors import update_author as update_author_crud
 from dependencies import (
     AuthorsCollection,
@@ -35,6 +37,7 @@ from dependencies import (
     get_current_author,
     get_paginations,
 )
+from enums import Role
 from exceptions import (
     AuthorHasPostsError,
     AuthorNotFoundError,
@@ -129,14 +132,15 @@ async def update_author(
     authors_collections: AuthorsCollection
     
 ):
-    if current_author["id"] != author_id:
+    if current_author["id"] != author_id and current_author["role"] != Role.admin.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, 
             detail="Access denied"
         )
+    
     try:
         updated_author_data = await update_author_crud(
-            authors_collections=authors_collections, author_update=author, current_author=current_author)
+            authors_collections=authors_collections, author_update=author, author_id=author_id)
     except (SameEmailError, EmailAlreadyExistsError) as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail= e.message)
 
@@ -152,7 +156,7 @@ async def upload_profile_pic(
     current_author: Annotated[dict, Depends(get_current_author)],
     authors_collection: AuthorsCollection
 ):
-    if author_id != current_author["id"]:
+    if author_id != current_author["id"] and current_author["role"] != Role.admin.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
@@ -173,19 +177,21 @@ async def upload_profile_pic(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid image file"
         ) from err
-
-    old_filename = current_author.get("image_filename")
-
-    if old_filename:
-        await run_in_threadpool(delete_profile_image, old_filename)
-
+    
+    
+    target_author = await get_author_by_id(authors_collection, author_id)
+    if not target_author:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Author not found")
+    
     to_update = {"image_filename": new_filename}
     try:
         author_to_return = await author_find_one_update(authors_collection, to_update, author_id)
     except AuthorNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
     
-
+    old_filename = target_author.get("image_filename")
+    if old_filename:
+        await delete_pic_crud(old_filename)
     return author_to_return
 
 
@@ -236,7 +242,7 @@ async def delete_author(
     posts_collections: PostsCollection,
     authors_collections: AuthorsCollection
 ):
-    if author_data["id"] != author_id:
+    if author_data["id"] != author_id and author_data["role"] != Role.admin.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
@@ -259,19 +265,15 @@ async def delete_profile_pic(
     current_author: Annotated[dict, Depends(get_current_author)],
     authors_collections: AuthorsCollection
 ):
-    if author_id != current_author["id"]:
+    if author_id != current_author["id"] and current_author["role"] != Role.admin.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
         )
-    old_filename = current_author.get("image_filename")
     to_update = {"image_filename": None}
     try:
         author_to_return = await author_find_one_update(authors_collections, to_update, author_id)
     except AuthorNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
-
-    if old_filename:
-        await run_in_threadpool(delete_profile_image, old_filename)
-
+    await delete_pic_crud(author_to_return["image_filename"])
     return author_to_return

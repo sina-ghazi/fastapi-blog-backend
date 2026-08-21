@@ -28,10 +28,10 @@ async def get_comments_list(comments_collections: AsyncIOMotorCollection, skip, 
         c.pop("_id", None)
     return comments_list
 
-async def delete_comment(comments_collections: AsyncIOMotorCollection, comment_id):
+async def delete_comment(comments_collections: AsyncIOMotorCollection, comment_id) -> None:
     result = await comments_collections.find_one_and_delete({"id": comment_id})
     if not result:
         raise CommentNotFoundError()
 
-async def delete_many_comments(comments_collections: AsyncIOMotorCollection, post_id):
+async def delete_many_comments(comments_collections: AsyncIOMotorCollection, post_id) -> None:
     await comments_collections.delete_many({"post_id": post_id})

@@ -3,6 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, SecretStr, computed_field, field_validator
 
+from enums import Role
 from utils.image_utils import PROFILE_PICS_DIR
 
 
@@ -19,6 +20,7 @@ class AuthorCreate(AuthorBase):
 class AuthorPublicOut(BaseModel):
     name: str
     id: str
+    role: Role
     bio: str | None = None
     updated_at: datetime | None = None
     image_filename: str | None = None
@@ -28,6 +30,7 @@ class AuthorPublicOut(BaseModel):
         if self.image_filename:
             return (PROFILE_PICS_DIR / self.image_filename).as_posix()
         return (PROFILE_PICS_DIR / "default.jpg").as_posix()
+    
 class AuthorPrivateOut(AuthorPublicOut):
     email: EmailStr
     

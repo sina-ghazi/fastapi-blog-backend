@@ -11,6 +11,7 @@ async def test_create_author(client):
 
     assert response.status_code == 201
     assert response.json()["name"] == "Sina"
+    assert response.json()["role"] == "author"
 
 
 async def test_create_author_duplicate_email(client):

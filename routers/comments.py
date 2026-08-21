@@ -14,6 +14,7 @@ from dependencies import (
     get_paginations,
     get_post_or_404,
 )
+from enums import Role
 from exceptions import CommentNotFoundError, PostNotFoundError
 from schemas.comment import CommentCreate, CommentOut
 
@@ -59,7 +60,7 @@ async def delete_a_comment(
     except PostNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
 
-    if (author["id"] != stored_comment["author_id"]) and (author["id"] != post["author_id"]):
+    if (author["id"] != stored_comment["author_id"]) and (author["id"] != post["author_id"]) and (author["role"] != Role.admin.value):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"

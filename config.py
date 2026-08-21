@@ -1,4 +1,4 @@
-from pydantic import SecretStr
+from pydantic import EmailStr, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     mongo_url: str = "mongodb://localhost:27017"
     db_name: str
     max_upload_size_bytes: int = 5 * 1024 * 1024
-    
+    first_superuser_email: EmailStr
+    first_superuser_password: SecretStr
 settings = Settings() # type: ignore[call-arg]
 

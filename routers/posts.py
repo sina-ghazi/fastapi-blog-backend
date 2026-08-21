@@ -14,6 +14,7 @@ from dependencies import (
     get_paginations,
     get_post_or_404,
 )
+from enums import Role
 from exceptions import PostNotFoundError
 from schemas.post import PostCreate, PostOut, PostUpdate
 
@@ -59,7 +60,7 @@ async def update_post(
     author: Annotated[dict, Depends(get_current_author)],
     posts_collections: PostsCollection
 ):
-    if stored_post["author_id"] != author["id"]:
+    if stored_post["author_id"] != author["id"] and author["role"] != Role.admin.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
@@ -80,7 +81,7 @@ async def delete_post(
     comments_collections: CommentsCollection,
     posts_collections: PostsCollection
 ):
-    if target_post["author_id"] != author["id"]:
+    if target_post["author_id"] != author["id"] and author["role"] != Role.admin.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
