@@ -6,9 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from crud.comments import delete_many_comments
 from crud.posts import create_post, get_posts_list
 from crud.posts import delete_post as delete_post_crud
+from crud.posts import get_posts_with_authors as get_posts_with_authors_crud
 from crud.posts import update_post as update_post_crud
 from dependencies import (
     CommentsCollection,
+    GetRedis,
     PostsCollection,
     get_current_author,
     get_paginations,
@@ -17,6 +19,7 @@ from dependencies import (
 from enums import Role
 from exceptions import PostNotFoundError
 from schemas.post import PostCreate, PostOut, PostUpdate
+from utils.cache_manager import fetch_with_cache
 
 router = APIRouter(
             prefix="/posts",
@@ -45,6 +48,21 @@ async def get_posts(
     found_posts = await get_posts_list(posts_collections, skip=skip, limit=limit, author_id= author_id, tag=tag)
     return found_posts
 
+@router.get("/with-authors")
+async def get_posts_with_authors_stats(
+    skip_limit: Annotated[dict, Depends(get_paginations)],
+    posts_collections: PostsCollection,
+    redis: GetRedis
+    ):
+    skip = skip_limit["skip"]
+    limit = skip_limit["limit"]
+    cache_key = f"api:posts:stats:skip:{skip}:limit:{limit}"
+    async def get_posts_db():
+        found_posts = await get_posts_with_authors_crud(posts_collections, skip, limit)
+        return found_posts
+    result = await fetch_with_cache(redis, cache_key, get_posts_db)
+    return result
+
 @router.get("/{post_id}", response_model=PostOut)
 async def get_a_post(
     post_id: str,
@@ -72,6 +90,7 @@ async def update_post(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.message)
     
     return updated_post
+
 
 @router.delete("/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_post(

@@ -70,6 +70,41 @@ async def get_posts_list(
 
     return posts_list
 
+async def get_posts_with_authors(posts_collections: AsyncIOMotorCollection, skip: int, limit: int):
+    pipeline = [
+        {
+            "$lookup": {
+                "from": "authors",
+                "localField": "author_id",
+                "foreignField": "id",
+                "as": "author_info"
+            }
+        },
+        {
+            "$unwind": {
+                "path": "$author_info",
+                "preserveNullAndEmptyArrays": True
+            }
+        },
+        {
+            "$skip": skip
+        },
+        {
+            "$limit": limit
+        },
+        
+        {
+            "$project": {
+                "_id": 0,
+                "author_info.password": 0,
+                "author_info._id": 0
+            }
+        }
+    ]
+    cursor = posts_collections.aggregate(pipeline)
+    posts_list = await cursor.to_list(length=limit)
+    return posts_list
+
 async def update_post(posts_collections: AsyncIOMotorCollection, post: PostUpdate, post_id: str):
     post_data = post.model_dump(exclude_unset=True)
     post_data["updated_at"] = datetime.now(UTC)

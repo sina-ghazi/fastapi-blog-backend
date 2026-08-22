@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     mongo_url: str = "mongodb://localhost:27017"
     db_name: str
+    redis_url: str = "redis://localhost:6379"
     max_upload_size_bytes: int = 5 * 1024 * 1024
     first_superuser_email: EmailStr
     first_superuser_password: SecretStr

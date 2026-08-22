@@ -1,4 +1,3 @@
-
 from typing import Annotated
 
 from fastapi import (
@@ -12,6 +11,7 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
 from PIL import UnidentifiedImageError
+from pymongo.errors import DuplicateKeyError
 
 from auth import (
     create_access_token,
@@ -32,7 +32,9 @@ from crud.authors import delete_profile_pic as delete_pic_crud
 from crud.authors import update_author as update_author_crud
 from dependencies import (
     AuthorsCollection,
+    GetRedis,
     PostsCollection,
+    RateLimiter,
     get_author_or_404,
     get_current_author,
     get_paginations,
@@ -52,6 +54,7 @@ from schemas.author import (
     ChangePassword,
 )
 from schemas.token import Token
+from utils.cache_manager import fetch_with_cache
 from utils.image_utils import delete_profile_image, process_profile_image
 from utils.notif import send_password_change_notif
 
@@ -88,7 +91,10 @@ async def create_author(
     author_found = await get_author_by_email(authors_collections, author.email)
     if author_found:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
-    author_data = await create_author_crud(authors_collections, author)
+    try:
+        author_data = await create_author_crud(authors_collections, author)
+    except DuplicateKeyError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered") from e
     return author_data
 
 @router.get("/", response_model=list[AuthorPublicOut])
@@ -103,17 +109,22 @@ async def get_authors(
     return authors_list
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=[Depends(RateLimiter(max_requests=10, expire_seconds=60))])
 async def get_authors_with_post_and_comment_counts(
         skip_limit: Annotated[dict, Depends(get_paginations)],
-        authors_collections: AuthorsCollection
+        authors_collections: AuthorsCollection,
+        redis: GetRedis
 ):
     skip = skip_limit["skip"]
     limit = skip_limit["limit"]
-    result = await get_authors_stats_list(authors_collections, skip, limit)
-    return result
-
-
+    cache_key = f"api:authors:stats:skip:{skip}:limit:{limit}"
+    
+    async def get_authors_stats_db():
+        result = await get_authors_stats_list(authors_collections, skip, limit)
+        return result
+    
+    stats_result = await fetch_with_cache(redis, cache_key, get_authors_stats_db)
+    return stats_result
 
 @router.get("/{author_id}", response_model=AuthorPublicOut)
 async def get_a_author(
